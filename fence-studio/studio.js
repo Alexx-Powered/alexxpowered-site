@@ -587,7 +587,7 @@ function readMapPoint(point) {
 var StudioMap = class {
   constructor(el, onChange = () => {
   }, onMessage = () => {
-  }, { basemapOptions: basemapOptions2 = {} } = {}) {
+  }, { basemapOptions: basemapOptions2 = {}, onTargetSelect } = {}) {
     const L = globalThis.window?.L;
     if (!L) throw new Error("Leaflet 1.9 must be loaded as window.L before creating StudioMap.");
     if (typeof el === "string") el = globalThis.document?.querySelector(el);
@@ -598,6 +598,7 @@ var StudioMap = class {
     };
     this.onMessage = typeof onMessage === "function" ? onMessage : () => {
     };
+    this.onTargetSelect = onTargetSelect;
     this.mode = "idle";
     this.points = [];
     this.target = null;
@@ -634,6 +635,7 @@ var StudioMap = class {
     this.mode = "drawing";
     this._setDoubleClickZoom(false);
     this._renderDraft();
+    this._renderTarget();
     this._emit();
     this._message("\u7ED8\u5236\u4E2D\uFF1A\u4F9D\u6B21\u70B9\u51FB\u8FB9\u754C\u9876\u70B9\uFF0C\u6309 Enter \u6216\u70B9\u51FB\u201C\u5B8C\u6210\u201D\u95ED\u5408\u3002");
     return true;
@@ -658,7 +660,6 @@ var StudioMap = class {
     this.mode = "placing-target";
     this._renderTarget();
     this._emit();
-    this._message("\u70B9\u51FB\u5730\u56FE\u653E\u7F6E Target\uFF1B\u6309 Esc \u53EF\u53D6\u6D88\u5E76\u4FDD\u7559\u539F\u76EE\u6807\u70B9\u3002");
     return true;
   }
   finish() {
@@ -722,7 +723,7 @@ var StudioMap = class {
     this._emit();
     return true;
   }
-  fit(kind2 = "all", { top = 0, right = 0, bottom = 0 } = {}) {
+  fit(kind2 = "all", { top = 0, right = 0, bottom = 0, keepZoom = false } = {}) {
     const selected = String(kind2).toLowerCase();
     const includeFence = ["all", "fence", "polygon", "points"].includes(selected);
     const includeTarget = ["all", "target", "point"].includes(selected);
@@ -740,7 +741,13 @@ var StudioMap = class {
       this._message("\u6CA1\u6709\u53EF\u7F29\u653E\u5230\u7684\u56F4\u680F\u6216\u76EE\u6807\u70B9\u3002");
       return false;
     }
-    if (fitPoints.length === 1 && !top && !right && !bottom) this.map.setView(fitPoints[0], 16);
+    if (selected === "target" && keepZoom) {
+      const pixel = this.map.latLngToContainerPoint(fitPoints[0]);
+      const size = this.map.getSize();
+      const x = Math.max(20, Math.min(pixel.x, size.x - right - 20));
+      const y = Math.max(top + 44, Math.min(pixel.y, size.y - bottom - 18));
+      if (pixel.x !== x || pixel.y !== y) this.map.panBy([pixel.x - x, pixel.y - y], { animate: false });
+    } else if (fitPoints.length === 1 && !top && !right && !bottom) this.map.setView(fitPoints[0], 16);
     else this.map.fitBounds(this.L.latLngBounds(fitPoints), {
       paddingTopLeft: [28, 28 + top],
       paddingBottomRight: [28 + right, 28 + bottom],
@@ -768,8 +775,7 @@ var StudioMap = class {
     return [center.lng, center.lat];
   }
   addPointAtCenter() {
-    const center = this.map.getCenter();
-    const point = [center.lng, center.lat];
+    const point = this.centerPoint();
     if (this.mode === "placing-target") return this._placeTarget(point);
     if (this.mode === "editing") {
       this._message("\u7F16\u8F91\u6A21\u5F0F\u8BF7\u8C03\u7528 moveVertex(index, point) \u6216\u62D6\u52A8\u4E2D\u70B9\u63D2\u5165\u3002");
@@ -909,7 +915,10 @@ var StudioMap = class {
       }
       this._appendDrawPoint(point);
     } else if (this.mode === "placing-target") {
-      this._placeTarget(point);
+      this.map.stop?.();
+      const location2 = event.containerPoint ? this.map.containerPointToLatLng(event.containerPoint) : event.latlng;
+      const tap = location2.wrap ? location2.wrap() : location2;
+      this._placeTarget([tap.lng, tap.lat]);
     }
   }
   _nearFirstVertex(event) {
@@ -935,7 +944,7 @@ var StudioMap = class {
         event.preventDefault();
         this.undo();
       }
-    } else if (event.key === "Enter" && (this.mode === "drawing" || this.mode === "editing")) {
+    } else if (event.key === "Enter" && (this.mode === "drawing" || this.mode === "editing") && event.target === this.el) {
       event.preventDefault();
       this.finish();
     }
@@ -961,12 +970,13 @@ var StudioMap = class {
   }
   _placeTarget(point) {
     try {
+      const replacing = this.target !== null;
       this.target = readMapPoint(point);
       this.mode = "idle";
       this.transaction = null;
       this._renderTarget();
       this._emit();
-      this._message("Target \u5DF2\u653E\u7F6E\u3002\u53EF\u62D6\u52A8\u5730\u56FE\u6807\u8BB0\u5FAE\u8C03\u4F4D\u7F6E\u3002");
+      this._message(replacing ? "\u76EE\u6807\u70B9\u4F4D\u7F6E\u5DF2\u66F4\u65B0\u3002" : "\u76EE\u6807\u70B9\u5DF2\u653E\u7F6E\u3002");
       return true;
     } catch (error) {
       this._message(error.message);
@@ -1105,23 +1115,14 @@ var StudioMap = class {
     this.targetLayer.clearLayers();
     if (!this.target) return;
     const marker = this.L.marker(toLatLng(this.target), {
-      draggable: this.mode === "idle",
-      keyboard: true,
-      title: "Target\uFF1A\u62D6\u52A8\u53EF\u8C03\u6574\u4F4D\u7F6E",
-      alt: "Target point"
+      keyboard: this.mode === "idle",
+      interactive: this.mode === "idle",
+      opacity: this.mode === "placing-target" ? 0.5 : 1,
+      title: "\u66F4\u6539\u76EE\u6807\u70B9\u4F4D\u7F6E",
+      alt: "\u66F4\u6539\u76EE\u6807\u70B9\u4F4D\u7F6E"
     }).addTo(this.targetLayer);
-    marker.on("dragend", (event) => {
-      if (this.mode !== "idle" || !this.target) return;
-      const location2 = event.target.getLatLng();
-      try {
-        this.target = readMapPoint([location2.lng, location2.lat]);
-        this._renderTarget();
-        this._emit();
-        this._message("Target \u4F4D\u7F6E\u5DF2\u66F4\u65B0\u3002");
-      } catch (error) {
-        this._message(error.message);
-        this._renderTarget();
-      }
+    marker.on("click", () => {
+      if (this.mode === "idle") this.onTargetSelect?.();
     });
   }
   _emit() {
@@ -1298,10 +1299,12 @@ function exportFeature(subject) {
 }
 function render() {
   const fence = kind === "fence", busy = state.mode !== "idle";
+  const pickingTarget = state.mode === "placing-target";
   const has = fence ? state.points.length > 0 : !!state.target;
   const visibleSheet = sheetOpen && !busy && has;
   $("inspector").hidden = !visibleSheet;
   $("workspace").classList.toggle("sheet-open", visibleSheet);
+  $("workspace").classList.toggle("picking-target", pickingTarget);
   $("dock").hidden = busy;
   $("fence-tab").querySelector("span").textContent = state.points.length ? "\u6211\u7684\u56F4\u680F" : "\u7ED8\u5236\u56F4\u680F";
   $("target-tab").querySelector("span").textContent = state.target ? "\u6211\u7684\u76EE\u6807\u70B9" : "\u653E\u7F6E\u76EE\u6807\u70B9";
@@ -1313,11 +1316,11 @@ function render() {
   $("format-row").hidden = !fence;
   $("rest").hidden = busy;
   $("active").hidden = !busy;
-  $("finish").hidden = state.mode === "placing-target";
+  $("finish").hidden = pickingTarget;
   $("undo").hidden = !["drawing", "editing"].includes(state.mode);
   $("undo").disabled = !state.points.length;
-  $("use-center").hidden = state.mode === "editing";
-  document.querySelector(".crosshair").hidden = !busy;
+  $("use-center").hidden = state.mode === "editing" || pickingTarget;
+  document.querySelector(".crosshair").hidden = !busy || pickingTarget;
   $("vertex-tools").hidden = state.mode !== "editing";
   if (state.mode === "editing") {
     const selector = $("vertex");
@@ -1328,13 +1331,18 @@ function render() {
     selector.selectedIndex = index;
     $("delete-vertex").disabled = state.points.length <= 3;
   }
-  $("edit").hidden = !fence || !has;
+  $("edit").hidden = !has;
+  $("edit").querySelector("span").textContent = fence ? "\u7F16\u8F91\u9876\u70B9" : "\u66F4\u6539\u4F4D\u7F6E";
   $("fit").hidden = $("clear").hidden = !has;
   $("fit").textContent = fence ? "\u5B9A\u4F4D\u81F3\u56F4\u680F" : "\u5B9A\u4F4D\u81F3\u76EE\u6807";
   $("clear").textContent = fence ? "\u6E05\u9664\u56F4\u680F" : "\u6E05\u9664\u76EE\u6807";
-  $("start").textContent = fence ? has ? "\u91CD\u65B0\u7ED8\u5236" : "\u7ED8\u5236\u591A\u8FB9\u5F62" : has ? "\u91CD\u65B0\u653E\u7F6E" : "\u653E\u7F6E\u76EE\u6807\u70B9";
-  $("mode-label").textContent = state.mode === "editing" ? "\u8C03\u6574\u8FB9\u754C" : state.mode === "placing-target" ? "\u70B9\u5730\u56FE\u653E\u7F6E\u76EE\u6807" : "\u70B9\u5730\u56FE\u6DFB\u52A0\u9876\u70B9";
-  $("hint").textContent = state.mode === "placing-target" ? "Target" : state.points.length + " \u4E2A\u9876\u70B9";
+  $("start").hidden = !fence;
+  $("start").textContent = "\u91CD\u65B0\u7ED8\u5236";
+  $("mode-label").textContent = state.mode === "editing" ? "\u8C03\u6574\u8FB9\u754C" : pickingTarget ? state.target ? "\u70B9\u5730\u56FE\u9009\u62E9\u65B0\u4F4D\u7F6E" : "\u70B9\u5730\u56FE\u653E\u7F6E\u76EE\u6807\u70B9" : "\u70B9\u5730\u56FE\u6DFB\u52A0\u9876\u70B9";
+  $("hint").hidden = pickingTarget;
+  $("hint").textContent = state.points.length + " \u4E2A\u9876\u70B9";
+  if (pickingTarget) $("map").setAttribute("aria-describedby", "mode-label");
+  else $("map").removeAttribute("aria-describedby");
   $("geometry-summary").textContent = fence ? "\u5DF2\u9009 " + state.points.length + " \u4E2A\u9876\u70B9" : state.target ? state.target.map((v) => v.toFixed(7)).join(", ") : "\u5C1A\u65E0\u76EE\u6807\u70B9";
   $("export-hint").textContent = !fence || $("format").value === "device" ? "\u590D\u5236\u540E\u8FDE\u63A5\u6307\u5357\u9488\u70ED\u70B9\uFF0C\u5728\u8BBE\u5907\u914D\u7F6E\u9875\u7C98\u8D34\u3002" : $("format").value === "general" ? "\u4FDD\u7559\u5B8C\u6574\u8FB9\u754C\uFF0C\u9002\u7528\u4E8E\u652F\u6301\u6807\u51C6 GeoJSON \u7684\u5DE5\u5177\u3002" : "\u4F9B\u9AD8\u5FB7\u5730\u56FE\u56DE\u653E\u3002\u6307\u5357\u9488\u4EC5\u63A5\u53D7 WGS84\u3002";
   exportText = "";
@@ -1381,11 +1389,16 @@ var basemapOptions = createStylePicker(config.defaultStyle, (id) => studio?.base
 try {
   studio = new StudioMap($("map"), (next) => {
     const finished = state.mode !== "idle" && next.mode === "idle";
+    const finishedTarget = finished && state.mode === "placing-target";
     if (finished) sheetOpen = true;
     state = next;
     render();
-    if (finished && !$("inspector").hidden) fitObject();
-  }, say, { basemapOptions });
+    if (finished && !$("inspector").hidden) fitObject(finishedTarget);
+    if (finishedTarget) $(next.target ? "edit" : "target-tab").focus({ preventScroll: true });
+  }, say, { basemapOptions, onTargetSelect() {
+    switchTo("target");
+    action("place");
+  } });
 } catch {
   say("\u5730\u56FE\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u91CD\u8BD5\u3002", true);
 }
@@ -1453,9 +1466,10 @@ $("format").onchange = () => {
   say("");
   render();
 };
-$("start").onclick = () => action(kind === "fence" ? "draw" : "place");
-for (const method of ["edit", "cancel", "finish", "undo"]) $(method).onclick = () => action(method);
-function fitObject() {
+$("start").onclick = () => action("draw");
+$("edit").onclick = () => action(kind === "target" ? "place" : "edit");
+for (const method of ["cancel", "finish", "undo"]) $(method).onclick = () => action(method);
+function fitObject(keepZoom = false) {
   dismissSearch();
   const mapBox = $("map").getBoundingClientRect();
   const sheet = $("inspector").getBoundingClientRect();
@@ -1463,12 +1477,13 @@ function fitObject() {
   const toggle = $("sample-toggle").getBoundingClientRect();
   const atBottom = sheet.width > mapBox.width * 0.7;
   studio.fit(kind, {
+    keepZoom,
     top: Math.max(0, search.bottom - mapBox.top, toggle.bottom - mapBox.top),
     right: atBottom ? 0 : mapBox.right - sheet.left,
     bottom: atBottom ? mapBox.bottom - sheet.top : 0
   });
 }
-$("fit").onclick = fitObject;
+$("fit").onclick = () => fitObject();
 $("use-center").onclick = () => action("addPointAtCenter");
 $("delete-vertex").onclick = () => action("deleteVertex", $("vertex").selectedIndex);
 $("replace-vertex").onclick = () => action("moveVertex", $("vertex").selectedIndex, studio.centerPoint());
@@ -1506,7 +1521,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     action("cancel");
   }
-  if (e.key === "Enter" && state.mode !== "placing-target" && !e.target.closest("button,a,[role=button]")) {
+  if (e.key === "Enter" && state.mode !== "placing-target" && !e.target.closest("button,a,[role=button],summary")) {
     e.preventDefault();
     action("finish");
   }
