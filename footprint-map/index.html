@@ -401,7 +401,9 @@ const frameBridge="(() => {\n 'use strict';\n // Keep the parent's switcher outs
   if(!frame||started.has(kind))return;
   started.add(kind);
   const bridge='<script>'+frameBridge+'<\/script>';
-  let source=documents[kind];
+  const footer = '<div class="footer-links">';
+  const homeLink = '<a class="repo-link" href="https://alexxpowered.top/" target="_top"><span aria-hidden="true">←</span> 返回首页</a>';
+  let source=documents[kind].replace(footer, footer + homeLink);
   if(kind==='world')source=source.replace('rebuildWorldLabels();initWishProfileControls();render();fitMapViewport(true);','window.footprintProjectionSnapshot=()=>({longitude});\nrebuildWorldLabels();initWishProfileControls();render();fitMapViewport(true);');
   frame.srcdoc=source.replace('</head>','<style>'+frameStyle+'</style></head>').replace('</body>',bridge+'</body>');
  }
