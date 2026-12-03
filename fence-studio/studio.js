@@ -914,7 +914,7 @@ var StudioMap = class {
         return;
       }
       this._appendDrawPoint(point);
-    } else if (this.mode === "placing-target") {
+    } else if (this.mode === "placing-target" || this.mode === "idle" && this.target) {
       this.map.stop?.();
       const location2 = event.containerPoint ? this.map.containerPointToLatLng(event.containerPoint) : event.latlng;
       const tap = location2.wrap ? location2.wrap() : location2;
@@ -976,7 +976,7 @@ var StudioMap = class {
       this.transaction = null;
       this._renderTarget();
       this._emit();
-      this._message(replacing ? "\u76EE\u6807\u70B9\u4F4D\u7F6E\u5DF2\u66F4\u65B0\u3002" : "\u76EE\u6807\u70B9\u5DF2\u653E\u7F6E\u3002");
+      this._message(replacing ? "\u76EE\u6807\u70B9\u5DF2\u79FB\u52A8\u3002" : "\u76EE\u6807\u70B9\u5DF2\u653E\u7F6E\uFF0C\u518D\u70B9\u5730\u56FE\u53EF\u79FB\u52A8\u3002");
       return true;
     } catch (error) {
       this._message(error.message);
@@ -1118,8 +1118,8 @@ var StudioMap = class {
       keyboard: this.mode === "idle",
       interactive: this.mode === "idle",
       opacity: this.mode === "placing-target" ? 0.5 : 1,
-      title: "\u66F4\u6539\u76EE\u6807\u70B9\u4F4D\u7F6E",
-      alt: "\u66F4\u6539\u76EE\u6807\u70B9\u4F4D\u7F6E"
+      title: "\u67E5\u770B\u76EE\u6807\u70B9",
+      alt: "\u67E5\u770B\u76EE\u6807\u70B9"
     }).addTo(this.targetLayer);
     marker.on("click", () => {
       if (this.mode === "idle") this.onTargetSelect?.();
@@ -1331,14 +1331,13 @@ function render() {
     selector.selectedIndex = index;
     $("delete-vertex").disabled = state.points.length <= 3;
   }
-  $("edit").hidden = !has;
-  $("edit").querySelector("span").textContent = fence ? "\u7F16\u8F91\u9876\u70B9" : "\u66F4\u6539\u4F4D\u7F6E";
+  $("edit").hidden = !fence || !has;
   $("fit").hidden = $("clear").hidden = !has;
   $("fit").textContent = fence ? "\u5B9A\u4F4D\u81F3\u56F4\u680F" : "\u5B9A\u4F4D\u81F3\u76EE\u6807";
   $("clear").textContent = fence ? "\u6E05\u9664\u56F4\u680F" : "\u6E05\u9664\u76EE\u6807";
   $("start").hidden = !fence;
   $("start").textContent = "\u91CD\u65B0\u7ED8\u5236";
-  $("mode-label").textContent = state.mode === "editing" ? "\u8C03\u6574\u8FB9\u754C" : pickingTarget ? state.target ? "\u70B9\u5730\u56FE\u9009\u62E9\u65B0\u4F4D\u7F6E" : "\u70B9\u5730\u56FE\u653E\u7F6E\u76EE\u6807\u70B9" : "\u70B9\u5730\u56FE\u6DFB\u52A0\u9876\u70B9";
+  $("mode-label").textContent = state.mode === "editing" ? "\u8C03\u6574\u8FB9\u754C" : pickingTarget ? "\u70B9\u5730\u56FE\u653E\u7F6E\u76EE\u6807\u70B9" : "\u70B9\u5730\u56FE\u6DFB\u52A0\u9876\u70B9";
   $("hint").hidden = pickingTarget;
   $("hint").textContent = state.points.length + " \u4E2A\u9876\u70B9";
   if (pickingTarget) $("map").setAttribute("aria-describedby", "mode-label");
@@ -1394,10 +1393,9 @@ try {
     state = next;
     render();
     if (finished && !$("inspector").hidden) fitObject(finishedTarget);
-    if (finishedTarget) $(next.target ? "edit" : "target-tab").focus({ preventScroll: true });
+    if (finishedTarget) $(next.target ? "map" : "target-tab").focus({ preventScroll: true });
   }, say, { basemapOptions, onTargetSelect() {
-    switchTo("target");
-    action("place");
+    openTool("target");
   } });
 } catch {
   say("\u5730\u56FE\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u91CD\u8BD5\u3002", true);
@@ -1409,7 +1407,7 @@ function openTool(subject) {
   if (subject === "fence" ? state.points.length : state.target) {
     sheetOpen = true;
     render();
-    fitObject();
+    fitObject(subject === "target");
   } else action(subject === "fence" ? "draw" : "place");
 }
 $("fence-tab").onclick = () => openTool("fence");
@@ -1467,7 +1465,7 @@ $("format").onchange = () => {
   render();
 };
 $("start").onclick = () => action("draw");
-$("edit").onclick = () => action(kind === "target" ? "place" : "edit");
+$("edit").onclick = () => action("edit");
 for (const method of ["cancel", "finish", "undo"]) $(method).onclick = () => action(method);
 function fitObject(keepZoom = false) {
   dismissSearch();
