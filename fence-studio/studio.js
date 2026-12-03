@@ -599,11 +599,12 @@ var StudioMap = class {
     this.onMessage = typeof onMessage === "function" ? onMessage : () => {
     };
     this.onTargetSelect = onTargetSelect;
-    this.mode = "idle";
+    this.tool = null;
+    this.fenceMode = "idle";
     this.points = [];
     this.target = null;
     this.draftPoints = [];
-    this.transaction = null;
+    this.originalPoints = null;
     this.undoStack = [];
     this._doubleClickWasEnabled = false;
     this.map = L.map(el, { zoomControl: true, attributionControl: true, preferCanvas: false });
@@ -627,12 +628,26 @@ var StudioMap = class {
     this._renderAll();
     this._emit();
   }
+  // Switching tools pauses the fence transaction; only finish/cancel resolves it.
+  get mode() {
+    return this.tool === "fence" ? this.fenceMode : "idle";
+  }
+  selectTool(tool) {
+    if (tool !== "fence" && tool !== "target") return false;
+    this.tool = tool;
+    if (tool === "fence" && this.fenceMode === "idle" && !this.points.length) return this.draw();
+    this._setDoubleClickZoom(this.mode !== "drawing");
+    this._renderAll();
+    this._emit();
+    return true;
+  }
   draw() {
-    this._leaveCurrentMode();
-    this.transaction = this._capture();
+    this._discardFenceEdit();
+    this.tool = "fence";
+    this.originalPoints = clonePoints(this.points);
     this.draftPoints = [];
     this.undoStack = [];
-    this.mode = "drawing";
+    this.fenceMode = "drawing";
     this._setDoubleClickZoom(false);
     this._renderDraft();
     this._renderTarget();
@@ -641,26 +656,22 @@ var StudioMap = class {
     return true;
   }
   edit() {
-    this._leaveCurrentMode();
+    this._discardFenceEdit();
     if (this.points.length < 3) {
       this._message("\u5F53\u524D\u6CA1\u6709\u53EF\u7F16\u8F91\u7684\u56F4\u680F\uFF0C\u8BF7\u5148\u7ED8\u5236\u56F4\u680F\u3002");
       return false;
     }
-    this.transaction = this._capture();
+    this.tool = "fence";
+    this.originalPoints = clonePoints(this.points);
     this.undoStack = [];
-    this.mode = "editing";
+    this.fenceMode = "editing";
     this._renderAll();
     this._emit();
     this._message("\u7F16\u8F91\u4E2D\uFF1A\u62D6\u52A8\u5B9E\u5FC3\u9876\u70B9\u8C03\u6574\u8FB9\u754C\uFF0C\u62D6\u52A8\u8FB9\u4E2D\u95F4\u7684\u201C+\u201D\u53EF\u63D2\u5165\u9876\u70B9\u3002");
     return true;
   }
   place() {
-    this._leaveCurrentMode();
-    this.transaction = this._capture();
-    this.mode = "placing-target";
-    this._renderTarget();
-    this._emit();
-    return true;
+    return this.selectTool("target");
   }
   finish() {
     if (this.mode !== "drawing" && this.mode !== "editing") return false;
@@ -674,8 +685,8 @@ var StudioMap = class {
     }
     this.points = feature.geometry.coordinates[0].slice(0, -1).map((point) => [...point]);
     this.draftPoints = [];
-    this.mode = "idle";
-    this.transaction = null;
+    this.fenceMode = "idle";
+    this.originalPoints = null;
     this.undoStack = [];
     this._setDoubleClickZoom(true);
     this._renderAll();
@@ -702,29 +713,31 @@ var StudioMap = class {
   }
   cancel() {
     if (this.mode === "idle") return false;
-    this._leaveCurrentMode();
+    this._discardFenceEdit();
     this._renderAll();
     this._emit();
-    this._message("\u5DF2\u53D6\u6D88\uFF0C\u539F\u6709\u56F4\u680F\u548C\u76EE\u6807\u70B9\u5DF2\u6062\u590D\u3002");
+    this._message("\u5DF2\u53D6\u6D88\u672C\u6B21\u56F4\u680F\u7F16\u8F91\u3002");
     return true;
   }
-  clear(kind2 = "all") {
-    const selected = String(kind2).toLowerCase();
+  clear(kind = "all") {
+    const selected = String(kind).toLowerCase();
     const clearsFence = ["all", "fence", "polygon", "points"].includes(selected);
     const clearsTarget = ["all", "target", "point"].includes(selected);
     if (!clearsFence && !clearsTarget) {
       this._message("clear(kind) \u652F\u6301 fence\u3001target \u6216 all\u3002");
       return false;
     }
-    this._leaveCurrentMode();
-    if (clearsFence) this.points = [];
+    if (clearsFence) {
+      this._discardFenceEdit();
+      this.points = [];
+    }
     if (clearsTarget) this.target = null;
     this._renderAll();
     this._emit();
     return true;
   }
-  fit(kind2 = "all", { top = 0, right = 0, bottom = 0, keepZoom = false } = {}) {
-    const selected = String(kind2).toLowerCase();
+  fit(kind = "all", { top = 0, right = 0, bottom = 0, keepZoom = false } = {}) {
+    const selected = String(kind).toLowerCase();
     const includeFence = ["all", "fence", "polygon", "points"].includes(selected);
     const includeTarget = ["all", "target", "point"].includes(selected);
     if (!includeFence && !includeTarget) {
@@ -776,7 +789,7 @@ var StudioMap = class {
   }
   addPointAtCenter() {
     const point = this.centerPoint();
-    if (this.mode === "placing-target") return this._placeTarget(point);
+    if (this.tool === "target") return this._placeTarget(point);
     if (this.mode === "editing") {
       this._message("\u7F16\u8F91\u6A21\u5F0F\u8BF7\u8C03\u7528 moveVertex(index, point) \u6216\u62D6\u52A8\u4E2D\u70B9\u63D2\u5165\u3002");
       return false;
@@ -787,9 +800,9 @@ var StudioMap = class {
   /** Load or replace source geometry while keeping an unspecified geometry intact. */
   setGeometry(value) {
     try {
-      const base = this.mode !== "idle" && this.transaction ? this.transaction : this._capture();
-      let nextPoints = base.points;
-      let nextTarget = base.target;
+      let nextPoints = this.originalPoints ?? this.points;
+      let nextTarget = this.target;
+      let replacesFence = false;
       if (value?.type === "Feature") {
         if (Object.hasOwn(value, "crs")) throw new Error("GeoJSON \u5FC5\u987B\u4F7F\u7528 WGS84\uFF0C\u4E0D\u80FD\u5305\u542B\u65E7 crs \u5B57\u6BB5\u3002");
         if (value.properties?.coordinateSystem !== void 0 && value.properties.coordinateSystem !== "WGS84") {
@@ -804,13 +817,17 @@ var StudioMap = class {
             throw new Error("GeoJSON Polygon \u5FC5\u987B\u4F7F\u7528\u95ED\u5408\u7684\u5916\u73AF\u3002");
           }
           nextPoints = ring.slice(0, -1);
+          replacesFence = true;
         } else if (value.geometry?.type === "Point") {
           nextTarget = value.geometry.coordinates;
         } else {
           throw new Error("\u53EA\u652F\u6301 Polygon \u56F4\u680F\u6216 Point \u76EE\u6807 Feature\u3002");
         }
       } else if (value && typeof value === "object") {
-        if (Object.hasOwn(value, "points")) nextPoints = value.points;
+        if (Object.hasOwn(value, "points")) {
+          nextPoints = value.points;
+          replacesFence = true;
+        }
         if (Object.hasOwn(value, "target")) nextTarget = value.target;
       } else {
         throw new Error("\u51E0\u4F55\u6570\u636E\u987B\u4E3A { points, target } \u6216 GeoJSON Feature\u3002");
@@ -821,8 +838,10 @@ var StudioMap = class {
         if (nextPoints.length) normalizedPoints = makeGeneralFence(nextPoints, "\u56F4\u680F").geometry.coordinates[0].slice(0, -1);
       }
       const normalizedTarget = nextTarget == null ? null : readMapPoint(nextTarget);
-      this._leaveCurrentMode();
-      this.points = clonePoints(normalizedPoints);
+      if (replacesFence) {
+        this._discardFenceEdit();
+        this.points = normalizedPoints;
+      }
       this.target = clonePoint(normalizedTarget);
       this._renderAll();
       this._emit();
@@ -880,17 +899,11 @@ var StudioMap = class {
     this.basemap.destroy();
     this.map.remove();
   }
-  _capture() {
-    return { points: clonePoints(this.points), target: clonePoint(this.target) };
-  }
-  _leaveCurrentMode() {
-    if (this.mode !== "idle" && this.transaction) {
-      this.points = clonePoints(this.transaction.points);
-      this.target = clonePoint(this.transaction.target);
-    }
-    this.mode = "idle";
+  _discardFenceEdit() {
+    if (this.originalPoints) this.points = this.originalPoints;
+    this.fenceMode = "idle";
     this.draftPoints = [];
-    this.transaction = null;
+    this.originalPoints = null;
     this.undoStack = [];
     this._setDoubleClickZoom(true);
   }
@@ -908,13 +921,14 @@ var StudioMap = class {
   _handleMapClick(event) {
     if (!event?.latlng || !Number.isFinite(event.latlng.lng) || !Number.isFinite(event.latlng.lat)) return;
     const point = [event.latlng.lng, event.latlng.lat];
+    if (this.tool === "fence" && this.fenceMode === "idle" && !this.points.length) this.draw();
     if (this.mode === "drawing") {
       if (this.draftPoints.length >= 3 && this._nearFirstVertex(event)) {
         this.finish();
         return;
       }
       this._appendDrawPoint(point);
-    } else if (this.mode === "placing-target" || this.mode === "idle" && this.target) {
+    } else if (this.tool === "target") {
       this.map.stop?.();
       const location2 = event.containerPoint ? this.map.containerPointToLatLng(event.containerPoint) : event.latlng;
       const tap = location2.wrap ? location2.wrap() : location2;
@@ -972,8 +986,6 @@ var StudioMap = class {
     try {
       const replacing = this.target !== null;
       this.target = readMapPoint(point);
-      this.mode = "idle";
-      this.transaction = null;
       this._renderTarget();
       this._emit();
       this._message(replacing ? "\u76EE\u6807\u70B9\u5DF2\u79FB\u52A8\u3002" : "\u76EE\u6807\u70B9\u5DF2\u653E\u7F6E\uFF0C\u518D\u70B9\u5730\u56FE\u53EF\u79FB\u52A8\u3002");
@@ -1004,7 +1016,7 @@ var StudioMap = class {
     return this._commitEdit(next);
   }
   _renderAll() {
-    if (this.mode === "drawing") {
+    if (this.fenceMode === "drawing") {
       this._renderDraft();
       this.editLayer.clearLayers();
       this._renderTarget();
@@ -1115,19 +1127,19 @@ var StudioMap = class {
     this.targetLayer.clearLayers();
     if (!this.target) return;
     const marker = this.L.marker(toLatLng(this.target), {
-      keyboard: this.mode === "idle",
-      interactive: this.mode === "idle",
-      opacity: this.mode === "placing-target" ? 0.5 : 1,
+      keyboard: this.tool === "target",
+      interactive: this.tool === "target",
       title: "\u67E5\u770B\u76EE\u6807\u70B9",
       alt: "\u67E5\u770B\u76EE\u6807\u70B9"
     }).addTo(this.targetLayer);
     marker.on("click", () => {
-      if (this.mode === "idle") this.onTargetSelect?.();
+      if (this.tool === "target") this.onTargetSelect?.();
     });
   }
   _emit() {
-    const visiblePoints = this.mode === "drawing" ? this.draftPoints : this.points;
+    const visiblePoints = this.mode === "drawing" ? this.draftPoints : this.tool === "target" && this.originalPoints ? this.originalPoints : this.points;
     this.onChange({
+      tool: this.tool,
       mode: this.mode,
       points: clonePoints(visiblePoints),
       target: clonePoint(this.target)
@@ -1278,8 +1290,7 @@ function createStylePicker(configuredStyle, applyStyle) {
 // studio.js
 var $ = (id) => document.getElementById(id);
 var names = { fence: "", target: "" };
-var kind = "fence";
-var state = { mode: "idle", points: [], target: null };
+var state = { tool: null, mode: "idle", points: [], target: null };
 var studio;
 var exportText = "";
 var pendingSearch = null;
@@ -1298,29 +1309,27 @@ function exportFeature(subject) {
   return $("format").value === "legacy" ? legacyFence(feature) : feature;
 }
 function render() {
-  const fence = kind === "fence", busy = state.mode !== "idle";
-  const pickingTarget = state.mode === "placing-target";
+  const fence = state.tool === "fence", busy = state.mode !== "idle";
+  const pickingTarget = state.tool === "target" && !state.target;
   const has = fence ? state.points.length > 0 : !!state.target;
   const visibleSheet = sheetOpen && !busy && has;
   $("inspector").hidden = !visibleSheet;
   $("workspace").classList.toggle("sheet-open", visibleSheet);
   $("workspace").classList.toggle("picking-target", pickingTarget);
-  $("dock").hidden = busy;
-  $("fence-tab").querySelector("span").textContent = state.points.length ? "\u6211\u7684\u56F4\u680F" : "\u7ED8\u5236\u56F4\u680F";
-  $("target-tab").querySelector("span").textContent = state.target ? "\u6211\u7684\u76EE\u6807\u70B9" : "\u653E\u7F6E\u76EE\u6807\u70B9";
-  $("fence-tab").disabled = busy && !fence;
-  $("target-tab").disabled = busy && fence;
+  $("fence-tab").setAttribute("aria-pressed", String(fence));
+  $("target-tab").setAttribute("aria-pressed", String(state.tool === "target"));
   $("tool-title").textContent = fence ? "\u56F4\u680F\u5C5E\u6027" : "\u76EE\u6807\u70B9\u5C5E\u6027";
   $("name-label").textContent = fence ? "\u56F4\u680F\u540D\u79F0" : "\u76EE\u6807\u540D\u79F0";
   $("feature-name").placeholder = fence ? "\u4F8B\u5982\uFF1A\u5B66\u9662\u8DEF\u6821\u533A" : "\u4F8B\u5982\uFF1A\u6821\u56ED\u5357\u95E8";
   $("format-row").hidden = !fence;
   $("rest").hidden = busy;
-  $("active").hidden = !busy;
+  $("active").hidden = !busy && !pickingTarget;
+  $("cancel").hidden = !busy;
   $("finish").hidden = pickingTarget;
   $("undo").hidden = !["drawing", "editing"].includes(state.mode);
   $("undo").disabled = !state.points.length;
-  $("use-center").hidden = state.mode === "editing" || pickingTarget;
-  document.querySelector(".crosshair").hidden = !busy || pickingTarget;
+  $("use-center").hidden = state.mode !== "drawing";
+  document.querySelector(".crosshair").hidden = !busy;
   $("vertex-tools").hidden = state.mode !== "editing";
   if (state.mode === "editing") {
     const selector = $("vertex");
@@ -1348,7 +1357,7 @@ function render() {
   $("size").textContent = "";
   if (has && !busy) {
     try {
-      const feature = exportFeature(kind);
+      const feature = exportFeature(state.tool);
       exportText = JSON.stringify(feature);
       const area = feature.properties.areaSquareMeters;
       if (fence && Number.isFinite(area)) $("geometry-summary").textContent += " \xB7 " + Math.round(area).toLocaleString() + " m\xB2";
@@ -1359,17 +1368,10 @@ function render() {
   }
   $("copy").disabled = $("preview").disabled = !exportText;
 }
-function switchTo(next) {
-  if (state.mode !== "idle") return;
-  kind = next;
-  $("feature-name").value = names[kind];
-  say("");
-  render();
-}
 function action(method, ...args) {
   if (!studio) return;
   say("");
-  if (["draw", "place", "edit"].includes(method)) {
+  if (["draw", "selectTool", "edit"].includes(method)) {
     userStarted = true;
     dismissSearch();
     showSample(false);
@@ -1377,7 +1379,7 @@ function action(method, ...args) {
   }
   try {
     studio[method](...args);
-    if (["draw", "place", "edit"].includes(method) && state.mode !== "idle") {
+    if (["draw", "selectTool", "edit"].includes(method) && (state.mode !== "idle" || !state.target && state.tool === "target")) {
       $("map").focus({ preventScroll: true });
     }
   } catch (e) {
@@ -1387,13 +1389,14 @@ function action(method, ...args) {
 var basemapOptions = createStylePicker(config.defaultStyle, (id) => studio?.basemap.setStyle(id));
 try {
   studio = new StudioMap($("map"), (next) => {
-    const finished = state.mode !== "idle" && next.mode === "idle";
-    const finishedTarget = finished && state.mode === "placing-target";
-    if (finished) sheetOpen = true;
+    const finishedFence = state.tool === next.tool && state.mode !== "idle" && next.mode === "idle";
+    const firstTarget = next.tool === "target" && !state.target && !!next.target;
+    if (state.tool !== next.tool) $("feature-name").value = names[next.tool] ?? "";
+    if (finishedFence || firstTarget) sheetOpen = true;
     state = next;
     render();
-    if (finished && !$("inspector").hidden) fitObject(finishedTarget);
-    if (finishedTarget) $(next.target ? "map" : "target-tab").focus({ preventScroll: true });
+    if ((finishedFence || firstTarget) && !$("inspector").hidden) fitObject(firstTarget);
+    if (firstTarget) $("map").focus({ preventScroll: true });
   }, say, { basemapOptions, onTargetSelect() {
     openTool("target");
   } });
@@ -1403,12 +1406,8 @@ try {
 render();
 if (location.hash === "#styles") $("style-panel").showPopover?.();
 function openTool(subject) {
-  switchTo(subject);
-  if (subject === "fence" ? state.points.length : state.target) {
-    sheetOpen = true;
-    render();
-    fitObject(subject === "target");
-  } else action(subject === "fence" ? "draw" : "place");
+  sheetOpen = true;
+  action("selectTool", subject);
 }
 $("fence-tab").onclick = () => openTool("fence");
 $("target-tab").onclick = () => openTool("target");
@@ -1416,7 +1415,7 @@ $("close-sheet").onclick = () => {
   sheetOpen = false;
   say("");
   render();
-  $(kind + "-tab").focus();
+  $(state.tool + "-tab").focus();
 };
 $("help").onclick = () => $("help-dialog").showModal();
 function showSample(show) {
@@ -1457,7 +1456,7 @@ $("sample-toggle").onclick = () => {
 loadSample().catch(() => {
 });
 $("feature-name").oninput = (e) => {
-  names[kind] = e.target.value;
+  names[state.tool] = e.target.value;
   render();
 };
 $("format").onchange = () => {
@@ -1474,7 +1473,7 @@ function fitObject(keepZoom = false) {
   const search = $("search-form").getBoundingClientRect();
   const toggle = $("sample-toggle").getBoundingClientRect();
   const atBottom = sheet.width > mapBox.width * 0.7;
-  studio.fit(kind, {
+  studio.fit(state.tool, {
     keepZoom,
     top: Math.max(0, search.bottom - mapBox.top, toggle.bottom - mapBox.top),
     right: atBottom ? 0 : mapBox.right - sheet.left,
@@ -1486,12 +1485,12 @@ $("use-center").onclick = () => action("addPointAtCenter");
 $("delete-vertex").onclick = () => action("deleteVertex", $("vertex").selectedIndex);
 $("replace-vertex").onclick = () => action("moveVertex", $("vertex").selectedIndex, studio.centerPoint());
 $("clear").onclick = () => {
-  $("clear-title").textContent = "\u6E05\u9664\u5F53\u524D" + (kind === "fence" ? "\u56F4\u680F" : "\u76EE\u6807\u70B9") + "\uFF1F";
+  $("clear-title").textContent = "\u6E05\u9664\u5F53\u524D" + (state.tool === "fence" ? "\u56F4\u680F" : "\u76EE\u6807\u70B9") + "\uFF1F";
   $("clear-dialog").returnValue = "";
   $("clear-dialog").showModal();
 };
 $("clear-dialog").onclose = () => {
-  if ($("clear-dialog").returnValue === "clear") action("clear", kind);
+  if ($("clear-dialog").returnValue === "clear") action("clear", state.tool);
 };
 function preview() {
   $("json-text").value = exportText;
@@ -1519,7 +1518,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     action("cancel");
   }
-  if (e.key === "Enter" && state.mode !== "placing-target" && !e.target.closest("button,a,[role=button],summary")) {
+  if (e.key === "Enter" && !e.target.closest("button,a,[role=button],summary")) {
     e.preventDefault();
     action("finish");
   }
