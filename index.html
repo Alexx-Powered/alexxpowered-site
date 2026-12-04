@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#0b141c">
   <title>Alexx-Powered</title>
   <script defer src="covers/scene-geometry.js"></script>
-  <script defer src="covers/voron-cube-v8.js"></script>
-  <script defer src="covers/voron-bands.js"></script>
-  <script defer src="card-scenes.js"></script>
+  <script defer src="covers/voron-cube-v8.js?v=901ade3b036d"></script>
+  <script defer src="covers/voron-field.js?v=d2f0c22c0939"></script>
+  <script defer src="card-scenes.js?v=278fc4cb1d2e"></script>
   <style>
     :root {
       color-scheme: dark;
@@ -146,20 +146,12 @@
     .layers.ready img { visibility: hidden; }
     .map-credit { font: 500 .64rem/1.3 system-ui,sans-serif; border-radius: 4px; }
     .print-layout { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0,1fr) auto; }
-    .print-models { position: relative; }
+    .print-models { position: relative; min-height: 0; }
     .print-models img { object-fit: contain; }
-    .wall-detail { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 .5rem; padding: 0 .6rem .45rem; text-align: center; }
-    .wall-label { font: 600 clamp(.65rem,1vw,.78rem)/1.5 system-ui,sans-serif; color: #e1e8e8; }
-    .wall-sample { position: relative; overflow: hidden; height: clamp(1.65rem,4.1dvh,2.8rem); border-radius: 3px; }
-    .wall-sample, .wall-sample::after { background: url("covers/voron-wall.webp") var(--wall-x, 0%) 0% / 200% 200%; }
-    .wall-sample.smooth { --wall-x: 100%; }
-    .wall-sample::after { content: ""; position: absolute; inset: 0; background-position-y: 100%; opacity: .4; }
-    .wall-caption { grid-column: 1 / -1; padding-top: .25rem; color: #b8cace; font: 500 clamp(.6rem,.9vw,.72rem)/1.3 system-ui,sans-serif; }
-    @media (prefers-reduced-motion: no-preference) {
-      [data-water-motion] .layers.ready .wall-sample::after { animation: grazing-light 5s ease-in-out infinite alternate; }
-      [data-water-motion="paused"] .layers.ready .wall-sample::after { animation-play-state: paused; }
-    }
-    @keyframes grazing-light { from { opacity: 0; } to { opacity: 1; } }
+    .print-reading { position: absolute; top: .35rem; left: .45rem; padding: .12rem .28rem; border-radius: 3px; background: #1d2e35d9; color: #d4e6e3; font: 500 clamp(.60rem,.86vw,.72rem)/1.35 system-ui,sans-serif; font-variant-numeric: tabular-nums; }
+    .shrink-legend { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 2px .18rem; margin: 0 .65rem .5rem; color: #d4e3e1; font: 500 clamp(.58rem,.85vw,.72rem)/1.4 system-ui,sans-serif; font-variant-numeric: tabular-nums; }
+    .shrink-legend span:nth-child(2) { text-align:center; }
+    .shrink-legend i { grid-column: 1 / -1; height: 5px; border-radius: 2px; background: linear-gradient(90deg,#305aab,#22c3cd,#ffdc69,#d8391e); }
     .fence-reading { position:absolute; left:.55rem; bottom:.4rem; border-radius:4px; padding:.18rem .4rem; color:#fffdf6; background:#214d41ed; font:500 .64rem/1.4 system-ui,sans-serif; }
     .fence:not(.ready) .fence-reading { display:none; }
     .map-credit { position: absolute; z-index: 1; top: .4rem; left: .4rem; padding: .12rem .25rem; color: #46504b; background: #fffffff0; text-decoration: none; }
@@ -303,11 +295,9 @@
           <a class="project print-project" href="https://alexxpowered.top/layer-time-smoother/" aria-labelledby="layers-title" aria-describedby="layers-description">
             <div class="cover layers" data-scene="layers" aria-hidden="true">
               <div class="print-layout">
-                <div class="print-models"><img src="covers/layers.webp" width="720" height="320" alt=""><canvas></canvas></div>
-                <div class="wall-detail">
-                  <span class="wall-label">原始切片</span><span class="wall-label">平滑 65 档</span>
-                  <i class="wall-sample"></i><i class="wall-sample smooth"></i>
-                  <span class="wall-caption">前壁局部 · 第 118–127 层</span>
+                <div class="print-models"><img src="covers/layers.webp?v=777053aa19e3" width="720" height="480" alt=""><canvas></canvas><span class="print-reading" data-reading>平滑 65 档 · 冷却完成</span></div>
+                <div class="shrink-legend" title="蓝色内缩少，红色内缩多">
+                  <span>≤19.5</span><span>内缩量 · µm</span><span>≥54.5</span><i></i>
                 </div>
               </div>
             </div>
