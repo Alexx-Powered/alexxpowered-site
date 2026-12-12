@@ -19,36 +19,37 @@
     if (fill) { ctx.fillStyle = fill; ctx.fill(); }
     if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = width; ctx.stroke(); }
   }
-  function label(ctx, text, x, y, color, halo, small) {
-    ctx.font = '600 ' + (small ? 18 : 14) + 'px system-ui, "Microsoft YaHei", sans-serif';
-    ctx.lineWidth = 3.8; ctx.strokeStyle = halo; ctx.strokeText(text,x,y);
-    ctx.fillStyle = color; ctx.fillText(text,x,y);
-  }
-  const atlasView=cardGeography.atlas;
+  const atlasWindow=document.querySelector('#atlas-print svg').viewBox.baseVal;
+  const pin=document.querySelector('.pin-anchor'), pinArt=pin.querySelector('svg');
   const atlasLevels=cardGeography.levels;
   const atlasCities=cardGeography.stops.map(city=>({...city,node:document.getElementById('atlas-city-'+city.id)}));
   const atlasSteps=atlasCities.flatMap(city=>city.wanted?[{city,grade:0,wanted:true},{city,grade:city.grade,wanted:true}]:[{city,grade:city.grade,wanted:false}]);
   const atlasArt=document.querySelector('.atlas-art'), atlasTip=document.querySelector('.atlas-tip');
   const atlasWish=atlasArt.querySelector('.atlas-wish'),atlasHighlight=atlasArt.querySelector('.atlas-highlight');
 
-  function positionAtlasTip(scene,point){
-    const w=scene.sheet.clientWidth,h=scene.sheet.clientHeight;
-    const scale=Math.max(w/atlasView.w,h/atlasView.h);
-    const x=(w-atlasView.w*scale)/2+(point[0]-atlasView.x)*scale;
-    const y=(h-atlasView.h*scale)/2+(point[1]-atlasView.y)*scale;
-    const padX=(w-scene.el.clientWidth)/2+5,padY=(h-scene.el.clientHeight)/2+5;
-    const tw=atlasTip.offsetWidth,th=atlasTip.offsetHeight;
-    const left=x+13+tw<=w-padX?x+13:x-13-tw;
-    const top=y+15+th<=h-padY?y+15:y-15-th;
-    atlasTip.style.left=Math.max(padX,Math.min(w-padX-tw,left))+'px';
-    atlasTip.style.top=Math.max(padY,Math.min(h-padY-th,top))+'px';
+  function positionPin([lon,lat]){
+    // The same 9-unit paper border and alternating 30-unit creases as the SVG.
+    const x=9+(lon-atlasWindow.x)*502/atlasWindow.width;
+    const rise=Math.abs(x%260-130)*30/130;
+    const y=9+(lat-atlasWindow.y)*342/atlasWindow.height+rise;
+    const left=100*x/520+'%';
+    if(pin.style.getPropertyValue('--pin-x')===left)return;
+    pin.style.setProperty('--pin-x',left);
+    pin.style.setProperty('--pin-bottom',100*(1-y/390)+'%');
+    if(!reduced.matches&&!paused&&pinArt.animate){
+      pinArt.animate([
+        {transform:'translateY(-10%)'},
+        {transform:'translateY(1.5%)',offset:.72},
+        {transform:'none'}
+      ],{duration:290,easing:'ease-out'});
+    }
   }
   function footprint(scene){
     const blank=.70, stepDuration=1.85, hold=1.35;
     const elapsed=scene.time%(blank+atlasSteps.length*stepDuration+hold)-blank;
     const index=reduced.matches?atlasSteps.length:Math.min(atlasSteps.length,Math.floor(elapsed/stepDuration));
     const step=atlasSteps[index], age=elapsed-index*stepDuration;
-    const committed=!step || age>=.28,tipVisible=!!step && age<1.30;
+    const committed=!step || age>=.28,tipVisible=!!step;
     const key=index+'/'+committed+'/'+tipVisible;
     if(scene.atlasKey===key)return;
     scene.atlasKey=key;
@@ -67,47 +68,51 @@
     atlasWish.setAttribute('display',wish?'inline':'none');
     atlasHighlight.setAttribute('display',tipVisible?'inline':'none');
     atlasTip.hidden=!tipVisible;
+    pin.hidden=index<0;
     if(!tipVisible){
       atlasHighlight.removeAttribute('d');
       atlasTip.firstElementChild.textContent='';
       atlasTip.lastElementChild.textContent='';
+      if(!pin.hidden)positionPin(atlasCities[1].point);
       return;
     }
-    const mark=records.get(step.city.id),grade=mark?.grade||0;
-    const state=mark?.wanted?(grade?atlasLevels[grade].name+' · 想去':'想去'):atlasLevels[grade].name;
+    const {grade,wanted}=step;
+    const state=wanted?(grade?atlasLevels[grade].name+' · 想去':'想去'):atlasLevels[grade].name;
     atlasHighlight.setAttribute('d',step.city.node.getAttribute('d'));
     atlasTip.firstElementChild.textContent=step.city.name;
-    atlasTip.lastElementChild.textContent=state+(mark?.wanted&&!grade?'':' · '+grade+' 分');
-    positionAtlasTip(scene,step.city.point);
+    atlasTip.lastElementChild.textContent=state;
+    positionPin(step.city.point);
   }
 
 
   const boundary=cardGeography.fence;
-  function fence(ctx,{time:t,small}) {
-    const cycle=(t+2.9)%8.8, steps=cycle/.61;
-    const count=Math.min(boundary.length,1+Math.floor(steps)), closed=steps>=boundary.length;
-    const placed=boundary.slice(0,count), last=placed.at(-1);
-    ctx.globalAlpha=bounded((8.8-cycle)/.75);
-    if(closed)surface(ctx,boundary,'rgba(15,132,92,.23)');
-    line(ctx,placed,'#fff9ed',6.4,closed);line(ctx,placed,'#146c51',3.5,closed);
-    for(const [x,y] of placed){
-      ctx.fillStyle='#296c58';ctx.fillRect(x-3.2,y-3.2,6.4,6.4);
-      ctx.fillStyle='#fffcf3';ctx.fillRect(x-1.7,y-1.7,3.4,3.4);
-    }
+  function fence(ctx,{time}) {
+    const cycle=reduced.matches?6:(time+5.65)%9.6;
+    const steps=cycle/.61, count=Math.min(boundary.length,1+Math.floor(steps));
+    const closed=steps>=boundary.length, placed=boundary.slice(0,count);
+    const last=placed.at(-1), next=boundary[count%boundary.length];
+    const pulse=steps%1;
+    const end=last.map((v,i)=>mix(v,next[i],pulse));
+    ctx.globalAlpha=bounded((9.6-cycle)/.5);
+    if(closed)surface(ctx,boundary,'rgba(29,226,179,.19)');
+    const stroke=closed?boundary:[...placed,end];
+    line(ctx,stroke,'#3df7c423',12,closed);
+    line(ctx,stroke,'#49f9c650',5.2,closed);
+    line(ctx,stroke,'#5bfcd1',2.5,closed);
+    for(const point of placed)dot(ctx,point,4.7,'#182b2c','#98ffe4',2.8);
     if(!closed){
-      const pulse=steps%1;
-      ctx.save();ctx.globalAlpha*=1-pulse;dot(ctx,last,5+12*pulse,null,'#2b8168');ctx.restore();
+      dot(ctx,end,4.2,'#baffe9');
+    }else if(cycle>5.05){
+      const position=[337,156], age=cycle-5.05;
+      const wave=age/2%1;
+      ctx.save();
+      ctx.globalAlpha*=bounded(age/.32);
+      dot(ctx,position,21,'#38ffca24');
+      dot(ctx,position,12,'#0fe3ac','#eafff8',3.7);
+      ctx.globalAlpha*=1-wave;
+      dot(ctx,position,17+wave*51,'#43ecc118','#77ffdb',1.6);
+      ctx.restore();
     }
-    if(cycle>5.05){
-      const age=cycle-5.05, arrive=bounded(age/.42);
-      ctx.save();ctx.translate(337,162-14*(1-arrive)**2);ctx.globalAlpha*=arrive;
-      ctx.beginPath();ctx.moveTo(0,0);ctx.bezierCurveTo(-3,-5,-10,-11,-10,-18);
-      ctx.arc(0,-18,10,Math.PI,0);ctx.bezierCurveTo(10,-11,3,-5,0,0);
-      ctx.fillStyle='#b45233';ctx.fill();ctx.strokeStyle='#fff9eb';ctx.lineWidth=1.7;ctx.stroke();
-      dot(ctx,[0,-18],3.2,'#ffedcd');
-      label(ctx,'目标点',14,-13,'#7a442e','#fffaf0',small);ctx.restore();
-    }
-    ctx.globalAlpha=1;
     return !closed ? '绘制围栏 · '+count+' 个顶点' : cycle<5.05 ? '围栏已闭合' : '围栏与目标点已就位';
   }
 
@@ -199,7 +204,7 @@
   const palette=field?.colors.map(hex);
   // Match the native tool's palette interpolation. Lighting changes only face brightness.
   const shaded=field?.colors.map(c=>Array.from({length:9},(_,i)=>{
-    const gain=.72+i*.035;
+    const gain=.56+i*.055;
     return 'rgb('+[c>>16,(c>>8)&255,c&255].map(k=>Math.round(k*gain)).join(' ')+')';
   }));
   const slices=sourceLayers.map(layer=>{
@@ -264,10 +269,42 @@
     const w=scene.canvas.width,h=scene.canvas.height;
     const a=.77+.51*scene.x,e=.44-.125*scene.y;
     const sa=Math.sin(a),ca=Math.cos(a),se=Math.sin(e),ce=Math.cos(e);
-    const scale=Math.min(w*.93/45,h*.96/56);
-    const ground=h/2+(30*ce+8)*scale/2;
+    const scale=Math.min(w*.97/52,h*.95/58);
+    const ground=h/2+(30*ce+6)*scale/2;
     const project=(x,y,z)=>[w/2+(x*ca-y*sa)*scale,ground+((x*sa+y*ca)*se-z*ce)*scale];
     return {project,sa,ca,scale};
+  }
+  // The plate uses the same projection as the toolpath. Its upper face is z=0.
+  // At rest this is a single cached bitmap, even while the extruder moves.
+  function buildPlate(scene,view){
+    const {width,height}=scene.canvas;
+    const plate=scene.plate??=document.createElement('canvas');
+    if(plate.width===width&&plate.height===height&&plate.x===scene.x&&plate.y===scene.y)return plate;
+    plate.width=width;plate.height=height;plate.x=scene.x;plate.y=scene.y;
+    const ctx=plate.getContext('2d'),k=view.scale;
+    const rim=[[16,19],[-16,19],[-19,16],[-19,-16],[-16,-19],[16,-19],[19,-16],[19,16]];
+    const face=z=>rim.map(([x,y])=>view.project(x,y,z));
+    const upper=face(0),lower=face(-1.45);
+    ctx.lineJoin='round';
+    surface(ctx,lower,'#10121b');
+    for(const [i,p] of upper.entries()){
+      const j=(i+1)%rim.length;
+      if((rim[j][1]-rim[i][1])*view.sa<=(rim[j][0]-rim[i][0])*view.ca)continue;
+      const shade=i===0?'#333848':i===6?'#191f30':'#59617a';
+      surface(ctx,[p,upper[j],lower[j],lower[i]],shade);
+    }
+    const top=ctx.createLinearGradient(...view.project(-19,0,0),...view.project(19,0,0));
+    top.addColorStop(0,'#707a94');top.addColorStop(.48,'#444e68');top.addColorStop(1,'#262f42');
+    surface(ctx,upper,top);
+    line(ctx,upper,'#bdceecab',k*.14,true);
+    const border=rim.map(([x,y])=>view.project(x*.935,y*.935,0));
+    line(ctx,border,'#acbfe250',k*.10,true);
+    for(const dx of [-1,1])for(const dy of [-1,1]){
+      const mount=[[16.3,14.2],[16.3,16.3],[14.2,16.3]];
+      line(ctx,mount.map(([x,y])=>view.project(x*dx,y*dy,0)),'#dde9ffcc',k*.2);
+    }
+    surface(ctx,rim.map(([x,y])=>view.project(x*.79,y*.79,0)),'#11182f52');
+    return plate;
   }
   function layerRings(index,grid,stable){
     if(stable&&settledRings.has(grid))return settledRings.get(grid);
@@ -380,9 +417,12 @@
   function nozzle(ctx,tip,scale){
     // All dimensions refer to the tip at (0,0), on the current extrusion.
     ctx.save();ctx.translate(...tip);ctx.scale(scale,scale);
-    surface(ctx,[[-1.4,-2.25],[1.35,-2.25],[.22,-.15],[0,0]],'#e5af66');
-    surface(ctx,[[.18,-2.25],[1.35,-2.25],[.22,-.15],[0,0]],'#ac7546');
-    surface(ctx,[[-2.65,-4.5],[1.45,-4.95],[2.7,-4.35],[2.7,-2.65],[-1.55,-2.2],[-2.65,-2.85]],'#b2835c');
+    const brass=ctx.createLinearGradient(-2.65,0,2.7,0);
+    brass.addColorStop(0,'#a86c38');brass.addColorStop(.23,'#ffe7bc');
+    brass.addColorStop(.54,'#e7ac64');brass.addColorStop(1,'#90532d');
+    surface(ctx,[[-1.4,-2.25],[1.35,-2.25],[.22,-.15],[0,0]],brass);
+    surface(ctx,[[.18,-2.25],[1.35,-2.25],[.22,-.15],[0,0]],'#ae6237');
+    surface(ctx,[[-2.65,-4.5],[1.45,-4.95],[2.7,-4.35],[2.7,-2.65],[-1.55,-2.2],[-2.65,-2.85]],brass);
     surface(ctx,[[1.4,-4.88],[2.7,-4.35],[2.7,-2.65],[1.4,-3.08]],'#836451');
     line(ctx,[[-2.55,-4.48],[1.43,-4.9],[2.58,-4.36]],'#f0d5ab',.26);
     ctx.fillStyle='#93a6a8';ctx.fillRect(-1,-7.2,2,2.65);
@@ -390,8 +430,9 @@
       const y=-5.35-i*.55;
       line(ctx,[[-1.75,y],[1.65,y-.23]],'#b9c6c4',.35);
     }
-    surface(ctx,[[-3.1,-9.15],[1.5,-9.65],[3.0,-8.9],[3.0,-7.05],[-1.6,-6.55],[-3.1,-7.3]],'#495e68');
-    surface(ctx,[[-3.1,-9.15],[1.5,-9.65],[3,-8.9],[-1.65,-8.35]],'#879a9e');
+    surface(ctx,[[-3.1,-9.15],[1.5,-9.65],[3.0,-8.9],[3.0,-7.05],[-1.6,-6.55],[-3.1,-7.3]],'#586a80');
+    surface(ctx,[[-3.1,-9.15],[1.5,-9.65],[3,-8.9],[-1.65,-8.35]],'#aebbd2');
+    surface(ctx,[[-3.1,-9.15],[-1.65,-8.35],[-1.6,-6.55],[-3.1,-7.3]],'#8598ab');
     line(ctx,[[-3.05,-9.1],[1.45,-9.6],[2.85,-8.9]],'#b8c8c7',.22);
     dot(ctx,[.8,-7.85],.66,'#243942','#9aabad',.18);
     dot(ctx,[.8,-7.85],.21,'#849597');
@@ -401,6 +442,10 @@
     const {ctx,canvas}=scene,w=canvas.width,h=canvas.height;
     if(!w||!h)return;
     const state=printFrame(scene.time,reduced.matches),view=printView(scene);
+    const still=state.cooled&&(state.compare===0||state.compare===1);
+    const pose=still?[w,h,scene.x,scene.y,state.compare].join('/'):null;
+    if(pose&&scene.stillPose===pose)return;
+    scene.stillPose=pose;
     const {clock}=state,active=slices[state.count];
     ctx.clearRect(0,0,w,h);
     ctx.save();
@@ -436,15 +481,19 @@
       const tip=traceLayer(ctx,active,view,(clock-field.starts[state.count])*1000,gridAt(state.count,clock));
       if(tip)nozzle(ctx,tip,view.scale);
     }
-    const floor=view.project(0,0,0);
     ctx.globalCompositeOperation='destination-over';
-    ctx.fillStyle='#101d245e';ctx.beginPath();ctx.ellipse(floor[0],floor[1]+view.scale,20*view.scale,7.2*view.scale,0,0,TAU);ctx.fill();
+    ctx.drawImage(buildPlate(scene,view),0,0);
     ctx.restore();
     let reading;
     if(state.compare>0)reading='平滑 65 档 · 冷却完成';
     else if(active)reading='打印中 · '+(state.count+1)+'/'+slices.length+' 层';
     else reading=state.cooled?'原始切片 · 冷却完成':'原始切片 · 冷却中';
-    if(scene.reading.textContent!==reading)scene.reading.textContent=reading;
+    if(scene.reading.textContent!==reading){
+      scene.reading.textContent=reading;
+      scene.el.querySelector('.print-summary').textContent=active
+        ?(state.count+1)+'/'+slices.length+' 层'
+        :reading.split(' · ')[0];
+    }
   }
 
   const painters={footprint, layers:printing, fence};
@@ -456,14 +505,14 @@
   let paused=false, timer=0, frame=0, last=0;
   const scenes=[...document.querySelectorAll('[data-scene]')].map(el=>{
     const canvas=el.querySelector('canvas');
-    return {el,canvas,ctx:canvas?.getContext('2d'),paint:painters[el.dataset.scene],sheet:el.querySelector('.map-sheet'),reading:el.querySelector('[data-reading]'),visible:true,time:0,small:false,x:0,y:0,targetX:0,targetY:0};
+    return {el,canvas,ctx:canvas?.getContext('2d'),paint:painters[el.dataset.scene],sheet:el.querySelector('.map-sheet'),reading:el.querySelector('[data-reading]'),visible:true,time:0,x:0,y:0,targetX:0,targetY:0};
   }).filter(s=>s.paint===footprint || (s.ctx && (s.paint!==printing || (slices.length && field))));
   function draw(s) {
     if(s.paint===footprint){footprint(s);return;}
     if(s.paint===printing){if(fields){printing(s);s.el.classList.add('ready');}return;}
     const {ctx,canvas}=s, w=canvas.width,h=canvas.height;
     if(!w||!h)return;
-    const k=Math.max(w/440,h/480);
+    const k=w/640;
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,w,h);
     // The campus image and fence share the original map center at (320, 144).
     ctx.setTransform(k,0,0,k,(w-640*k)/2,(h-288*k)/2);ctx.save();
@@ -474,8 +523,7 @@
     s.el.classList.add('ready');
   }
   function resize(s) {
-    const dpr=Math.min(devicePixelRatio||1,1.5);
-    s.small=s.el.clientWidth<300;
+    const dpr=s.paint===printing?Math.min(2,Math.max(1.6,devicePixelRatio)):Math.min(1.5,devicePixelRatio);
     if(s.sheet){
       const tilt=mapTilt[s.el.dataset.scene];
       const pitch=tilt.pitch*Math.PI/180, yaw=tilt.yaw*Math.PI/180;
@@ -484,11 +532,9 @@
       s.perspective=cornerDepth*targetMapGain/(targetMapGain-1);
     }
     if(s.paint===footprint){
-      const scale=Math.max(s.sheet.clientWidth/atlasView.w,s.sheet.clientHeight/atlasView.h);
-      atlasTip.style.maxWidth=Math.max(0,s.el.clientWidth-10)+'px';
-      atlasWish.setAttribute('stroke-width',Math.max(1.1,Math.min(1.6,1.25+.1*Math.log2(scale))).toFixed(3));
       s.atlasKey=null;s.el.classList.add('ready');
     }else{
+      s.stillPose=null;
       s.canvas.width=Math.round(s.canvas.clientWidth*dpr);s.canvas.height=Math.round(s.canvas.clientHeight*dpr);
     }
     draw(s);
@@ -505,9 +551,11 @@
     timer=setTimeout(()=>{frame=requestAnimationFrame(tick);},40);
   }
   function schedule() {
-    document.documentElement.dataset.waterMotion=paused||document.hidden?'paused':'playing';
+    const stopped=paused||reduced.matches||document.hidden;
+    document.documentElement.dataset.waterMotion=stopped?'paused':'playing';
+    if(stopped)pinArt.getAnimations?.().forEach(a=>a.finish());
     clearTimeout(timer);cancelAnimationFrame(frame);last=0;
-    if(!paused&&!reduced.matches&&!document.hidden&&scenes.some(s=>s.visible))frame=requestAnimationFrame(tick);
+    if(!stopped&&scenes.some(s=>s.visible))frame=requestAnimationFrame(tick);
   }
   const byElement=new Map(scenes.map(s=>[s.el,s]));
   function neutral(s){
@@ -520,6 +568,9 @@
   });
   const sizes=new ResizeObserver(entries=>{for(const entry of entries)resize(byElement.get(entry.target));});
   for(const s of scenes){
+    if(s.paint===footprint)s.time=5.1;
+    // Open on a recognisable print. Each loop still runs from layer 1 to 150.
+    if(s.paint===printing)s.time=field.starts[Math.floor(slices.length*.7)]/printSpeed;
     observer.observe(s.el);sizes.observe(s.el);resize(s);
     // Include the map credit in the hover region even though it is a sibling link.
     const card=s.el.closest(s.sheet?'li':'.project');
@@ -546,7 +597,11 @@
     card.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse')neutral(s);});
   }
   function setPreference(){pause.hidden=reduced.matches||!scenes.length;for(const s of scenes){neutral(s);s.x=0;s.y=0;draw(s);}schedule();}
-  pause.addEventListener('click',()=>{paused=!paused;pause.textContent=paused?'继续动效':'暂停动效';schedule();});
+  pause.addEventListener('click',()=>{
+    paused=!paused;
+    pause.querySelector('span').textContent=paused?'继续动效':'暂停动效';
+    schedule();
+  });
   reduced.addEventListener('change',setPreference);
   function resetPointers(){for(const s of scenes){neutral(s);s.x=0;s.y=0;if(s.visible)draw(s);}}
   window.addEventListener('blur',resetPointers);
